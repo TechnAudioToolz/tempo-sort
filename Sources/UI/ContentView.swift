@@ -10,25 +10,54 @@ struct ContentView: View {
     @AppStorage(Key.disclaimer) var accepted = 0
     @State private var confirmSort = false
     @State private var dropTargeted = false
+    @State private var showLookup = false
+
+    @AppStorage(MiniMode.key) var mini = false
+    @AppStorage(Key.findKeys) var findKeys = true
 
     var body: some View {
+        Group {
+            if mini {
+                MiniView()
+            } else {
+                full
+            }
+        }
+        .onAppear { if mini { MiniMode.apply(true) } }
+        .onChange(of: mini) { _, m in MiniMode.apply(m) }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button { mini.toggle() } label: {
+                    Image(systemName: mini ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+                }
+                .help(mini ? "Full window (⌘⇧M)" : "Mini mode (⌘⇧M)")
+            }
+        }
+    }
+
+    var full: some View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 360)
+                .layoutPriority(1)
                 .background(Color(nsColor: .windowBackgroundColor))
             Divider()
             TrackList()
         }
-        .frame(minWidth: 1000, minHeight: 680)
+        .frame(minWidth: 1240, minHeight: 680)
         .sheet(isPresented: Binding(get: { accepted < Disclaimer.version }, set: { _ in })) {
             DisclaimerSheet(required: true) { accepted = Disclaimer.version }
         }
+        .sheet(isPresented: $showLookup) { LookupSheet { showLookup = false } }
         .confirmationDialog(confirmTitle, isPresented: $confirmSort) {
             Button(model.mode == .move ? "Move \(model.plan.count) Tracks" : "Copy \(model.plan.count) Tracks") { model.sort() }
             Button("Cancel", role: .cancel) {}
         } message: { Text(confirmMessage) }
         .onChange(of: windowSetting) { _, _ in if model.phase != .idle { model.phase = .idle } }
         .onChange(of: useTags) { _, _ in if model.phase != .idle { model.phase = .idle } }
+        .onChange(of: sortByRaw) { _, v in
+            if v == SortBy.key.rawValue, model.tracks.contains(where: \.needsKey) { model.phase = .idle }
+        }
     }
 
     // MARK: Left column: the three steps and the button
@@ -38,7 +67,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     folderStep
-                    rangesStep
+                    sortStep
                     modeStep
                 }
                 .padding(20)
@@ -82,9 +111,61 @@ struct ContentView: View {
                 model.folder = u; return true
             } isTargeted: { dropTargeted = $0 }
             if model.folder != nil {
-                Text("\(model.tracks.count) audio file\(model.tracks.count == 1 ? "" : "s"), subfolders included")
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("\(model.tracks.count) audio file\(model.tracks.count == 1 ? "" : "s"), subfolders included")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                        .controlSize(.small)
+                        .keyboardShortcut("r", modifiers: .command)
+                        .disabled(model.busy)
+                        .help("Look for new, changed or removed files (⌘R)")
+                }
             }
+        }
+    }
+
+    @AppStorage(Key.sortBy) var sortByRaw = SortBy.bpm.rawValue
+    @AppStorage(Key.keyGrouping) var keyGroupingRaw = KeyGrouping.each.rawValue
+
+    /// Step 2: sort by BPM ranges or by key.
+    var sortStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("", selection: $sortByRaw) {
+                Text("BPM ranges").tag(SortBy.bpm.rawValue)
+                Text("Key (Camelot)").tag(SortBy.key.rawValue)
+            }
+            .pickerStyle(.segmented).labelsHidden().disabled(model.busy)
+            if sortByRaw == SortBy.key.rawValue { keyStep } else { rangesStep }
+        }
+    }
+
+    var keyStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            stepTitle(2, "Key folders")
+            Picker("", selection: $keyGroupingRaw) {
+                ForEach(KeyGrouping.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            .pickerStyle(.radioGroup).labelsHidden().disabled(model.busy)
+            let folders = model.keyFolders
+            if folders.isEmpty {
+                Text(model.phase == .idle ? "Find keys first: each track goes into a folder for its Camelot key, like \(model.folder?.lastPathComponent ?? "Music")/8A."
+                                          : "No keys found yet.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(folders, id: \.0) { f in
+                        HStack(spacing: 4) {
+                            Text(f.0).font(.caption.monospaced().bold())
+                            Text("\(f.1)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(model.color(for: f.0).opacity(0.25)))
+                    }
+                }
+            }
+            Text("Keys come from the file name (8A - …), then the key tag, then your DJ apps, then detection from the audio. Detected keys are estimates: hover one to see how sure it is.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -136,7 +217,8 @@ struct ContentView: View {
                 Label("Originals stay where they are. Copies use extra disk space.", systemImage: "doc.on.doc")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Toggle("Put tracks outside every range in “\(TempoRange.otherFolderName)”", isOn: $useOther)
+            Toggle(sortByRaw == SortBy.key.rawValue ? "Put tracks with no key in “\(TempoRange.noKeyFolderName)”"
+                                                    : "Put tracks outside every range in “\(TempoRange.otherFolderName)”", isOn: $useOther)
                 .font(.callout).disabled(model.busy)
         }
     }
@@ -152,19 +234,33 @@ struct ContentView: View {
                     Text("Finding BPMs… \(done) of \(total)").font(.callout)
                 }
                 Button("Stop", action: model.stop).frame(maxWidth: .infinity)
+            case .lookingUp(let done, let total):
+                ProgressView(value: Double(done), total: Double(max(total, 1))) {
+                    Text("Looking up BPMs online… \(done) of \(total)").font(.callout)
+                }
+                Button("Stop", action: model.stop).frame(maxWidth: .infinity)
             case .sorting(let done, let total):
                 ProgressView(value: Double(done), total: Double(max(total, 1))) {
                     Text("\(model.lastMode == .move ? "Moving" : "Copying")… \(done) of \(total)").font(.callout)
                 }
                 Button("Stop", action: model.stop).frame(maxWidth: .infinity)
             case .idle:
-                big(model.folder == nil ? "Choose a folder first" : "Find BPMs of \(model.tracks.count) tracks",
+                big(model.folder == nil ? "Choose a folder first" : (sortByRaw == SortBy.key.rawValue || findKeys ? "Find BPMs and keys of \(model.tracks.count)" : "Find BPMs of \(model.tracks.count) tracks"),
                     icon: "waveform.badge.magnifyingglass", enabled: model.folder != nil && !model.tracks.isEmpty) { model.scan() }
             case .ready, .finished:
                 let n = model.plan.count
                 big(n == 0 ? "Nothing to \(model.mode.rawValue)" : "\(model.mode == .move ? "Move" : "Copy") \(n) track\(n == 1 ? "" : "s")",
                     icon: model.mode == .move ? "arrow.right.doc.on.clipboard" : "doc.on.doc",
                     enabled: n > 0 && model.rangeProblem == nil) { confirmSort = true }
+                let missing = model.lookupNoBPM.count + model.lookupUnsure.count
+                if missing > 0 {
+                    Button { showLookup = true } label: {
+                        Label("Verify \(missing) BPM\(missing == 1 ? "" : "s") online…", systemImage: "globe")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                    .help("Look up tracks with no BPM, or an unsure one, on Deezer and AcousticBrainz")
+                }
                 HStack {
                     Button("Scan again") { model.scan() }.buttonStyle(.borderless).font(.caption)
                     Spacer()
@@ -248,4 +344,52 @@ struct RangeRow: View {
         TextField("", value: v, format: .number.grouping(.never))
             .textFieldStyle(.roundedBorder).frame(width: 52).multilineTextAlignment(.trailing)
     }
+}
+
+
+// MARK: - Asking before anything goes online
+
+struct LookupSheet: View {
+    @EnvironmentObject var model: AppModel
+    @State private var includeNoBPM = true
+    @State private var includeUnsure = true
+    var onClose: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Verify BPMs online", systemImage: "globe").font(.title2.bold())
+            Text("Tempo Sort can look up tracks it couldn't find a BPM for, or wasn't sure about, in two free online music databases.")
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("\(model.lookupNoBPM.count) track\(model.lookupNoBPM.count == 1 ? "" : "s") with no BPM", isOn: $includeNoBPM)
+                    .disabled(model.lookupNoBPM.isEmpty)
+                Toggle("\(model.lookupUnsure.count) unsure detection\(model.lookupUnsure.count == 1 ? "" : "s") (marked ?)", isOn: $includeUnsure)
+                    .disabled(model.lookupUnsure.isEmpty)
+            }
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Sends only each track's artist and title, from its tags or file name.", systemImage: "paperplane")
+                    Label("Never sends the audio, file names, folders or anything about you.", systemImage: "lock")
+                    Label("Asks Deezer first, then MusicBrainz and AcousticBrainz. No account needed.", systemImage: "server.rack")
+                    Label("Online BPMs are catalog data and can be wrong, or half or double the tempo.", systemImage: "exclamationmark.triangle")
+                }
+                .font(.callout).frame(maxWidth: .infinity, alignment: .leading).padding(4)
+            }
+            Text("Broken files and clips under 8 seconds are skipped. Found BPMs show a globe icon; hover to see the match.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: onClose).keyboardShortcut(.cancelAction)
+                Button("Look Up \(count) Track\(count == 1 ? "" : "s")") {
+                    onClose()
+                    if includeNoBPM { model.lookupOnline(includeUnsure: includeUnsure) }
+                    else { model.lookupOnlineUnsureOnly() }
+                }
+                .keyboardShortcut(.defaultAction).disabled(count == 0)
+            }
+        }
+        .padding(22).frame(width: 500)
+    }
+
+    var count: Int { (includeNoBPM ? model.lookupNoBPM.count : 0) + (includeUnsure ? model.lookupUnsure.count : 0) }
 }

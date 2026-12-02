@@ -1,3 +1,5 @@
 *.app
 dist/
 .DS_Store
+docs/MARKETING.md
+WISHLIST.md

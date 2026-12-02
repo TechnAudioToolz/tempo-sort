@@ -6,12 +6,15 @@ enum Phase: Equatable {
     case scanning(done: Int, total: Int)
     case ready                        // BPMs known, nothing sorted yet
     case sorting(done: Int, total: Int)
+    case lookingUp(done: Int, total: Int)
     case finished
 }
 
 enum Key {
     static let folder = "folder", ranges = "ranges", mode = "mode", useTags = "useTags"
-    static let window = "detectWindow", other = "otherFolder", disclaimer = "disclaimerAcceptedVersion"
+    static let window = "detectWindow", libraries = "useDJLibraries"
+    static let sortBy = "sortBy", keyGrouping = "keyGrouping", findKeys = "findKeys"
+    static let minKbps = "minKbps", flagSampleRate = "flagLowSampleRate", exportFormat = "exportFormat", other = "otherFolder", disclaimer = "disclaimerAcceptedVersion"
 }
 
 @MainActor
@@ -28,10 +31,15 @@ final class AppModel: ObservableObject {
 
     @AppStorage(Key.mode) var modeRaw = SortMode.copy.rawValue
     @AppStorage(Key.useTags) var useTags = true
+    @AppStorage(Key.sortBy) var sortByRaw = SortBy.bpm.rawValue
+    @AppStorage(Key.keyGrouping) var keyGroupingRaw = KeyGrouping.each.rawValue
+    @AppStorage(Key.findKeys) var findKeys = true
+    @AppStorage(Key.libraries) var useLibraries = true
     @AppStorage(Key.window) var windowSetting = 0          // 0 = automatic
     @AppStorage(Key.other) var useOtherFolder = false
 
     private var job: Task<Void, Never>?
+    private var infoJob: Task<Void, Never>?
     let palette: [Color] = [.blue, .purple, .pink, .orange, .teal]
 
     var mode: SortMode { SortMode(rawValue: modeRaw) ?? .copy }
@@ -55,38 +63,114 @@ final class AppModel: ObservableObject {
 
     private func folderChanged() {
         job?.cancel()
+        Preview.shared.stop()
         UserDefaults.standard.set(folder?.path, forKey: Key.folder)
         lastOps = []; placed = [:]; message = nil
         tracks = folder.map(Scanner.audioFiles(in:)) ?? []
         // Fill in anything already known, so a folder you've scanned before shows its BPMs at once.
         let w = window
         for i in tracks.indices {
-            if let (b, o) = BPMCache.shared.get(tracks[i].url, window: w, useTags: useTags) { tracks[i].bpm = b; tracks[i].origin = o }
+            if let e = BPMCache.shared.entry(tracks[i].url, window: w, useTags: useTags) {
+                tracks[i].bpm = e.bpm; tracks[i].origin = e.origin; tracks[i].score = e.score; tracks[i].note = e.note
+            }
+            Self.quickKey(&tracks[i])
         }
-        phase = tracks.isEmpty || tracks.contains(where: { $0.bpm == nil }) ? .idle : .ready
+        phase = tracks.isEmpty || tracks.contains(where: { $0.bpm == nil || (findKeys && $0.needsKey) }) ? .idle : .ready
+        loadFileInfo()
+    }
+
+    /// Bitrate and sample rate for every file, in the background (header reads only; a few ms each).
+    private func loadFileInfo() {
+        infoJob?.cancel()
+        let items = tracks.filter { $0.info == nil }.map { ($0.url, $0.size) }
+        guard !items.isEmpty else { return }
+        infoJob = Task {
+            var found: [URL: FileInfo] = [:]
+            func flush() {
+                let batch = found
+                found = [:]
+                MainActor.assumeIsolated {
+                    for i in self.tracks.indices { if let f = batch[self.tracks[i].url] { self.tracks[i].info = f } }
+                }
+            }
+            await withTaskGroup(of: (URL, FileInfo).self) { group in
+                var next = 0
+                func add() {
+                    guard next < items.count else { return }
+                    let (u, sz) = items[next]; next += 1
+                    group.addTask { (u, FileInfo.read(u, size: sz)) }
+                }
+                for _ in 0..<8 { add() }
+                var n = 0
+                while let (u, f) = await group.next() {
+                    if Task.isCancelled { group.cancelAll(); return }
+                    found[u] = f; n += 1
+                    if n % 300 == 0 { flush() }          // update the list in batches, not per file
+                    add()
+                }
+            }
+            if !Task.isCancelled { flush() }
+        }
+    }
+
+    /// File types in this folder with counts, most common first: [("MP3", 412), ("FLAC", 200)…]
+    var formatCounts: [(String, Int)] {
+        Dictionary(grouping: tracks, by: \.format).map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }
     }
 
     // MARK: Derived
 
     var window: Int { windowSetting == 0 ? Analyzer.automaticWindow(for: ranges) : windowSetting }
-    var rangeProblem: String? { TempoRange.problem(in: ranges) }
+    var rangeProblem: String? { sortBy == .bpm ? TempoRange.problem(in: ranges) : nil }
     var busy: Bool {
-        switch phase { case .scanning, .sorting: return true; default: return false }
+        switch phase { case .scanning, .sorting, .lookingUp: return true; default: return false }
     }
     var unscannedCount: Int { tracks.filter { $0.bpm == nil && !$0.failed }.count }
 
+    var sortBy: SortBy { SortBy(rawValue: sortByRaw) ?? .bpm }
+    var keyGrouping: KeyGrouping { KeyGrouping(rawValue: keyGroupingRaw) ?? .each }
+
+    /// A key's file name or cached detection, without decoding anything (used when a folder is listed).
+    static func quickKey(_ t: inout Track) {
+        if let k = CamelotKey.fromFileName(t.url.lastPathComponent) { t.key = k; t.keyOrigin = .fileName; t.keyNote = "From the file name" }
+        else if let e = KeyCache.shared.get(t.url) { t.key = e.key; t.keyOrigin = .detected; t.keyConf = e.conf; t.keyNote = e.note }
+    }
+
     func color(for name: String) -> Color {
         if let i = ranges.firstIndex(where: { $0.folderName == name }) { return palette[i % palette.count] }
+        if let k = CamelotKey.parse(String(name.prefix { $0 != "-" })) { return Self.keyColor(k) }
         return .gray
+    }
+
+    /// Camelot wheel colours: each number its own hue, minor a little deeper than major.
+    static func keyColor(_ k: CamelotKey) -> Color {
+        Color(hue: Double((k.number - 1) % 12) / 12, saturation: k.minor ? 0.65 : 0.45, brightness: 0.95)
     }
 
     /// Which folder a track goes into, or nil if it stays where it is.
     func target(for t: Track) -> String? {
         if let p = placed[t.url] { return p }
-        guard let bpm = t.bpm else { return nil }
-        if let r = ranges.first(where: { $0.contains(bpm) }) { return r.folderName }
-        return useOtherFolder ? TempoRange.otherFolderName : nil
+        switch sortBy {
+        case .bpm:
+            guard let bpm = t.bpm else { return nil }
+            if let r = ranges.first(where: { $0.contains(bpm) }) { return r.folderName }
+            return useOtherFolder ? TempoRange.otherFolderName : nil
+        case .key:
+            guard let k = t.key else { return useOtherFolder && t.keyTried ? TempoRange.noKeyFolderName : nil }
+            switch keyGrouping {
+            case .each: return k.text
+            case .pairs: return "\(k.number)A-\(k.number)B"          // relative minor and major mix together
+            }
+        }
     }
+
+    /// Key folders that will be made, with counts, in Camelot order.
+    var keyFolders: [(String, Int)] {
+        Dictionary(grouping: tracks.compactMap { target(for: $0) }.filter { $0 != TempoRange.noKeyFolderName }, by: { $0 })
+            .map { ($0.key, $0.value.count) }
+            .sorted { (CamelotKey.parse(String($0.0.prefix { $0 != "-" }))?.sortValue ?? 99) < (CamelotKey.parse(String($1.0.prefix { $0 != "-" }))?.sortValue ?? 99) }
+    }
+    var noKeyCount: Int { tracks.filter { $0.key == nil && $0.keyTried }.count }
 
     func count(in r: TempoRange) -> Int { tracks.filter { target(for: $0) == r.folderName }.count }
     var plan: [Track] { tracks.filter { placed[$0.url] == nil && target(for: $0) != nil } }
@@ -104,36 +188,99 @@ final class AppModel: ObservableObject {
         if p.runModal() == .OK, let u = p.url { folder = u }
     }
 
+    // MARK: Refresh: what's new, changed or gone since the list was made
+
+    /// Re-lists the folder and compares each file's path, size and modified date with what's shown.
+    /// Unchanged tracks keep their BPM and info; new and changed ones need their BPM found.
+    func refresh() {
+        guard let root = folder, !busy else { return }
+        let fresh = Scanner.audioFiles(in: root)
+        let old = Dictionary(uniqueKeysWithValues: tracks.map { ($0.url, $0) })
+        var added = 0, changed = 0
+        var next: [Track] = []
+        for var t in fresh {
+            if let o = old[t.url] {
+                if o.size == t.size && o.modified == t.modified { next.append(o); continue }
+                changed += 1
+            } else { added += 1 }
+            if let e = BPMCache.shared.entry(t.url, window: window, useTags: useTags) {
+                t.bpm = e.bpm; t.origin = e.origin; t.score = e.score; t.note = e.note
+            }
+            Self.quickKey(&t)
+            next.append(t)
+        }
+        let removed = old.count - (fresh.count - added)
+        if let cur = Preview.shared.current, !fresh.contains(where: { $0.url == cur }) { Preview.shared.stop() }
+        tracks = next
+        placed = placed.filter { k, _ in fresh.contains { $0.url == k } }
+        message = added + changed + removed == 0
+            ? "Nothing new: all \(fresh.count) files are the same."
+            : [added > 0 ? "\(added) new" : nil, changed > 0 ? "\(changed) changed" : nil, removed > 0 ? "\(removed) gone" : nil]
+                .compactMap { $0 }.joined(separator: ", ") + "." + (tracks.contains { $0.bpm == nil && !$0.failed } ? " Click Find BPMs for the new ones." : "")
+        if tracks.contains(where: { $0.bpm == nil && !$0.failed }) { phase = .idle }
+        loadFileInfo()
+    }
+
+    // MARK: Delete (to the Trash)
+
+    /// Moves these files to the Trash (they can be put back from there). Returns how many couldn't be.
+    @discardableResult
+    func trash(_ urls: Set<URL>) -> Int {
+        guard !urls.isEmpty, !busy else { return 0 }
+        if let cur = Preview.shared.current, urls.contains(cur) { Preview.shared.stop() }
+        var failed = 0, done: [URL] = []
+        for u in urls {
+            do { try FileManager.default.trashItem(at: u, resultingItemURL: nil); done.append(u) } catch { failed += 1 }
+        }
+        tracks.removeAll { done.contains($0.url) }
+        AnalysisLog.shared.append("# \(Date()) moved to Trash: " + done.map(\.path).joined(separator: " | "))
+        message = "Moved \(done.count) track\(done.count == 1 ? "" : "s") to the Trash." + (failed > 0 ? " \(failed) couldn't be moved." : "")
+        return failed
+    }
+
     func revealFolder() { if let f = folder { NSWorkspace.shared.activateFileViewerSelecting([f]) } }
 
     // MARK: Scan
 
     func scan(rescanAll: Bool = false) {
         guard folder != nil, !busy else { return }
-        if rescanAll { BPMCache.shared.clear() }
+        if rescanAll { BPMCache.shared.clear(); KeyCache.shared.clear() }
         let f = folder; folder = f              // re-list the files (picks up new ones, drops moved ones)
-        let todo = tracks.indices.filter { tracks[$0].bpm == nil }
+        let keysOn = findKeys || sortBy == .key
+        let todo = tracks.indices.filter { tracks[$0].bpm == nil || (keysOn && tracks[$0].needsKey) }
         let urls = todo.map { tracks[$0].url }
-        let w = window, tags = useTags
+        let w = window, tags = useTags, libs = useLibraries
         phase = .scanning(done: 0, total: urls.count)
         message = nil
         guard !urls.isEmpty else { phase = .ready; return }
+        AnalysisLog.shared.append("# \(Date()) scan of \(urls.count) files in \(folder?.path ?? "")  tags:\(tags) window:\(w)-\(w * 2)")
 
         job = Task {
+            if libs { await Task.detached(priority: .userInitiated) { DJLibraries.shared.load() }.value }
             let width = max(2, ProcessInfo.processInfo.activeProcessorCount - 1)
             var done = 0
-            await withTaskGroup(of: (URL, (Double, BPMOrigin)?).self) { group in
+            await withTaskGroup(of: (URL, Analyzer.Result, KeyResult?).self) { group in
                 var next = 0
                 func add() {
                     guard next < urls.count else { return }
                     let u = urls[next]; next += 1
-                    group.addTask { (u, await Analyzer.bpm(for: u, window: w, useTags: tags)) }
+                    group.addTask {
+                        let b = await Analyzer.bpm(for: u, window: w, useTags: tags, useLibraries: libs)
+                        let k = keysOn ? await KeyFinder.key(for: u, useTags: tags, useLibraries: libs) : nil
+                        return (u, b, k)
+                    }
                 }
                 for _ in 0..<width { add() }
-                while let (u, result) = await group.next() {
+                while let (u, result, keyResult) = await group.next() {
                     if Task.isCancelled { group.cancelAll(); break }
+                    if let i = tracks.firstIndex(where: { $0.url == u }), let k = keyResult {
+                        tracks[i].key = k.key; tracks[i].keyOrigin = k.origin; tracks[i].keyNote = k.note
+                        tracks[i].keyConf = k.conf; tracks[i].keyTried = k.key == nil
+                    }
                     if let i = tracks.firstIndex(where: { $0.url == u }) {
-                        if let (b, o) = result { tracks[i].bpm = b; tracks[i].origin = o } else { tracks[i].failed = true }
+                        tracks[i].note = result.note
+                        tracks[i].score = result.score
+                        if let b = result.bpm { tracks[i].bpm = b; tracks[i].origin = result.origin } else { tracks[i].failed = true }
                     }
                     done += 1
                     phase = .scanning(done: done, total: urls.count)
@@ -141,11 +288,70 @@ final class AppModel: ObservableObject {
                 }
             }
             BPMCache.shared.save()
+            KeyCache.shared.save()
             phase = Task.isCancelled ? .idle : .ready
         }
     }
 
     func stop() { job?.cancel() }
+
+    // MARK: Online lookup (only when asked)
+
+    var lookupNoBPM: [Track] { tracks.filter(\.lookupWorthy) }
+    var lookupUnsure: [Track] { tracks.filter(\.unsure) }
+
+    /// Looks up artist and title on Deezer, then MusicBrainz/AcousticBrainz. Found BPMs replace
+    /// No BPM and unsure detections; nothing else changes.
+    func lookupOnlineUnsureOnly() { lookupOnline(includeUnsure: true, includeNoBPM: false) }
+
+    func lookupOnline(includeUnsure: Bool, includeNoBPM: Bool = true) {
+        guard !busy else { return }
+        let todo = ((includeNoBPM ? lookupNoBPM : []) + (includeUnsure ? lookupUnsure : [])).map(\.url)
+        guard !todo.isEmpty else { return }
+        let w = window
+        phase = .lookingUp(done: 0, total: todo.count)
+        message = nil
+        AnalysisLog.shared.append("# \(Date()) online lookup of \(todo.count) tracks")
+        job = Task {
+            var found = 0, done = 0
+            await withTaskGroup(of: (URL, OnlineMatch?, String).self) { group in
+                var next = 0
+                func add() {
+                    guard next < todo.count else { return }
+                    let u = todo[next]; next += 1
+                    group.addTask {
+                        guard let id = await OnlineBPM.identify(u) else { return (u, nil, "no artist and title to search for") }
+                        let m = await OnlineBPM.lookup(artist: id.artist, title: id.title, seconds: id.seconds)
+                        return (u, m, "\(id.artist) – \(id.title)")
+                    }
+                }
+                for _ in 0..<4 { add() }
+                while let (u, m, searched) = await group.next() {
+                    if Task.isCancelled { group.cancelAll(); break }
+                    done += 1
+                    if let i = tracks.firstIndex(where: { $0.url == u }) {
+                        if let m {
+                            found += 1
+                            let note = "From \(m.source): \(m.matched)"
+                            if let old = tracks[i].bpm, tracks[i].origin == .detected {
+                                tracks[i].note = note + String(format: " (detected %.1f)", old)
+                            } else { tracks[i].note = note }
+                            tracks[i].bpm = m.bpm; tracks[i].origin = .online; tracks[i].failed = false; tracks[i].score = nil
+                            BPMCache.shared.set(u, bpm: m.bpm, origin: .online, window: w, note: tracks[i].note)
+                        } else if tracks[i].failed || tracks[i].unsure {
+                            tracks[i].note = (tracks[i].note ?? "") + "; not found online (searched \(searched))"
+                        }
+                    }
+                    AnalysisLog.shared.write(u, bpm: m?.bpm, how: m.map { "ONLINE \($0.source): \($0.matched)" } ?? "ONLINE not found (\(searched))", ms: Date())
+                    phase = .lookingUp(done: done, total: todo.count)
+                    add()
+                }
+            }
+            BPMCache.shared.save()
+            message = "Found \(found) of \(todo.count) online." + (found < todo.count ? " The rest stay as they were." : "")
+            phase = .ready
+        }
+    }
 
     // MARK: Sort
 
@@ -166,6 +372,7 @@ final class AppModel: ObservableObject {
             message = "Not enough free space: copying needs \(bytes(copyBytes)) and the disk has \(bytes(free)). Try Move, or free up space."
             return
         }
+        Preview.shared.stop()                    // a playing file may be about to move
         phase = .sorting(done: 0, total: items.count)
         message = nil
         lastMode = m
@@ -185,10 +392,12 @@ final class AppModel: ObservableObject {
                 switch result {
                 case .success(let op?):
                     ops.append(op)
-                    if m == .move { BPMCache.shared.moved(from: op.from, to: op.to) }
+                    if m == .move { BPMCache.shared.moved(from: op.from, to: op.to); KeyCache.shared.moved(from: op.from, to: op.to) }
                     if let i = tracks.firstIndex(where: { $0.url == t.url }) {
                         if m == .move {
-                            let moved = Track(url: op.to, size: t.size, bpm: t.bpm, origin: t.origin)
+                            var moved = Track(url: op.to, size: t.size, bpm: t.bpm, origin: t.origin)
+                            moved.info = t.info
+                            moved.key = t.key; moved.keyOrigin = t.keyOrigin; moved.keyNote = t.keyNote; moved.keyConf = t.keyConf; moved.keyTried = t.keyTried
                             tracks[i] = moved
                             placed[op.to] = folderName
                         } else {
@@ -257,3 +466,15 @@ final class AppModel: ObservableObject {
 }
 
 func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+
+
+enum SortBy: String, CaseIterable, Identifiable {
+    case bpm, key
+    var id: String { rawValue }
+}
+
+enum KeyGrouping: String, CaseIterable, Identifiable {
+    case each, pairs
+    var id: String { rawValue }
+    var label: String { self == .each ? "One folder per key (8A, 8B…)" : "Minor and major together (8A-8B…)" }
+}

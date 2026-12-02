@@ -26,13 +26,19 @@ this free app isn't registered with Apple. To open it anyway:
 
 You only need to do this once.
 
-What it does: pick a music folder, Tempo Sort finds the BPM of every track in it and its
-subfolders, then copies or moves each one into a folder for its BPM range (like 80bpm-100bpm).
+What it does: pick a music folder. Tempo Sort finds the BPM and key of every track in it and
+its subfolders, shows each file's type, size, bitrate, sample rate and bit depth, and copies
+or moves tracks into folders by BPM range (like 80bpm-100bpm) or Camelot key (like 8A).
 
-Works fully offline. Needs macOS 14 Sonoma or newer. Runs on Apple Silicon and Intel Macs.
+It reads BPMs and keys your DJ apps already found (Traktor, Serato, Rekordbox, Engine DJ, Mixxx),
+read-only. It never changes your tags or your DJ apps' files.
 
-USE AT YOUR OWN RISK. Tempo Sort copies or moves your files. Keep a backup of your music,
-especially before using Move. Detected BPMs can be wrong. The software is provided "as is",
+Works offline. It only goes online if you click "Verify BPMs online", and then sends only
+each chosen track's artist and title. Needs macOS 14 Sonoma or newer. Apple Silicon and Intel.
+
+USE AT YOUR OWN RISK. Tempo Sort copies, moves and (if you ask) deletes your files. Deleted
+tracks go to the macOS Trash. Keep a backup of your music, especially before using Move.
+Detected BPMs and keys can be wrong. The software is provided "as is",
 without warranty of any kind; the authors are not liable for any lost or moved files or other
 damage from its use. See License.txt and Help > Disclaimer in the app.
 
