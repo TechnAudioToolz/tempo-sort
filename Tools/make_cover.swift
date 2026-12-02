@@ -19,11 +19,11 @@ png(1280, 720, "docs/gumroad-cover.png") {
     bg.draw(in: NSRect(x: 0, y: 0, width: 1280, height: 720), angle: -35)
     icon.draw(in: NSRect(x: 40, y: 560, width: 140, height: 140))
     text("Tempo Sort", 64, .bold, .white, at: NSPoint(x: 190, y: 622))
-    text("Sort your music into folders by BPM", 28, .medium, NSColor.white.withAlphaComponent(0.85), at: NSPoint(x: 194, y: 585))
-    let lines = ["Finds every track's BPM", "in a folder and subfolders", "", "2 to 5 BPM ranges", "→ 80bpm-100bpm folders", "", "Copy or move, with undo", "", "Free · Mac · Offline"]
-    for (i, l) in lines.enumerated() { text(l, 24, .regular, NSColor.white.withAlphaComponent(i == 8 ? 1 : 0.8), at: NSPoint(x: 60, y: 470 - Double(i) * 38)) }
-    let w = 760.0, h = w * shot.size.height / shot.size.width
-    let r = NSRect(x: 480, y: 30, width: w, height: h)
+    text("Sort your music by BPM and key", 28, .medium, NSColor.white.withAlphaComponent(0.85), at: NSPoint(x: 194, y: 585))
+    let lines = ["BPM and Camelot key", "for every track", "", "Bitrate, sample rate,", "bit depth: sortable", "", "Sort into BPM or", "key folders, with undo", "", "Free · Mac"]
+    for (i, l) in lines.enumerated() { text(l, 24, .regular, NSColor.white.withAlphaComponent(i == 9 ? 1 : 0.8), at: NSPoint(x: 60, y: 470 - Double(i) * 38)) }
+    let w = 830.0, h = w * shot.size.height / shot.size.width
+    let r = NSRect(x: 425, y: 40, width: w, height: h)
     NSGraphicsContext.saveGraphicsState()
     let sh = NSShadow(); sh.shadowBlurRadius = 30; sh.shadowColor = NSColor.black.withAlphaComponent(0.6); sh.set()
     NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12).addClip()
