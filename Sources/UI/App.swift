@@ -31,6 +31,8 @@ struct TempoSortApp: App {
                     .disabled(model.folder == nil || model.busy)
             }
             CommandGroup(replacing: .help) {
+                Button("Donate to Support Tempo Sort…") { Donate.open() }
+                Divider()
                 Button("Disclaimer") { showDisclaimer = true }
                 Button("Show Logs Folder") {
                     let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -164,5 +166,15 @@ struct DisclaimerSheet: View {
         .padding(22)
         .frame(width: 500)
         .interactiveDismissDisabled(required)
+    }
+}
+
+// MARK: - Donate
+
+enum Donate {
+    /// The donation page ships inside the app and opens in the default browser (Venmo, Cash App, or a Gumroad tip).
+    static func open() {
+        if let page = Bundle.main.url(forResource: "donate", withExtension: "html") { NSWorkspace.shared.open(page) }
+        else if let u = URL(string: "https://kevburns.gumroad.com/l/temposort") { NSWorkspace.shared.open(u) }
     }
 }

@@ -12,7 +12,7 @@ Pick a music folder. Tempo Sort finds the BPM and key of every track in it and a
 
 **[Download the latest DMG](https://github.com/TechnAudioToolz/tempo-sort/releases/latest)**: open it and drag Tempo Sort onto Applications.
 
-Also on **[Gumroad](https://kevburns.gumroad.com/l/temposort)**: pay what you want, $0 is fine. Tips keep new tools coming.
+Also on **[Gumroad](https://kevburns.gumroad.com/l/temposort)**: pay what you want, $0 is fine. Tips keep new tools coming: the **♥ Donate** button in the app (or Help → Donate) opens Venmo, Cash App and Gumroad tip links.
 
 Needs macOS 14 Sonoma or newer, on Apple Silicon or Intel. Works offline; it only goes online if you click **Verify BPMs online**.
 

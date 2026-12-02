@@ -32,6 +32,15 @@ struct ContentView: View {
                 }
                 .help(mini ? "Full window (⌘⇧M)" : "Mini mode (⌘⇧M)")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button { Donate.open() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "heart.fill").foregroundStyle(.pink)
+                        Text("Donate")
+                    }
+                }
+                .help("Tempo Sort is free. If it saves you time, a donation keeps it going.")
+            }
         }
     }
 

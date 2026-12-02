@@ -3,7 +3,7 @@
 set -e
 cd "${0:A:h}"
 APP="Tempo Sort.app"
-VERSION="1.1"
+VERSION="1.1.1"
 SRC=(Sources/Core/*.swift Sources/UI/*.swift)
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -18,6 +18,7 @@ else
   swiftc -O -parse-as-library $SRC -o "$APP/Contents/MacOS/TempoSort" -target "$(uname -m)-apple-macosx14.0"
 fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Resources/donate.html "$APP/Contents/Resources/donate.html"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
