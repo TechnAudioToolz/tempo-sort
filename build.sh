@@ -3,7 +3,7 @@
 set -e
 cd "${0:A:h}"
 APP="Tempo Sort.app"
-VERSION="1.1.1"
+VERSION="1.2"
 SRC=(Sources/Core/*.swift Sources/UI/*.swift)
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

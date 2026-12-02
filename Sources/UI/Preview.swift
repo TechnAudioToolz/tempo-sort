@@ -102,26 +102,33 @@ extension Color {
 
 struct PreviewProgress: View {
     @ObservedObject var preview: PreviewClock = Preview.shared.clock
+    @ObservedObject var bank = WaveformBank.shared
     var selected = false
 
     var body: some View {
         let tint: Color = selected ? .previewGold : .accentColor
+        let f = preview.duration > 0 ? preview.time / preview.duration : 0
         HStack(spacing: 8) {
             Text(Preview.format(preview.time)).font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(tint)
                 .frame(minWidth: 36, alignment: .leading)
             GeometryReader { g in
-                let f = preview.duration > 0 ? preview.time / preview.duration : 0
-                ZStack(alignment: .leading) {
-                    Capsule().fill(selected ? Color.white.opacity(0.35) : Color.primary.opacity(0.18)).frame(height: 4)
-                    Capsule().fill(tint).frame(width: max(4, g.size.width * f), height: 4)
-                    Circle().fill(tint).frame(width: 11, height: 11)
-                        .offset(x: max(0, g.size.width * f - 5.5))
+                Group {
+                    if let url = Preview.shared.current, let w = bank.wave(url) {
+                        WaveformView(wave: w, played: f)          // the waveform is the progress bar
+                    } else {
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(selected ? Color.white.opacity(0.35) : Color.primary.opacity(0.18)).frame(height: 4)
+                            Capsule().fill(tint).frame(width: max(4, g.size.width * f), height: 4)
+                            Circle().fill(tint).frame(width: 11, height: 11)
+                                .offset(x: max(0, g.size.width * f - 5.5))
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
                 }
-                .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0).onChanged { v in Preview.shared.seek(v.location.x / max(1, g.size.width)) })
             }
-            .frame(height: 12)
+            .frame(height: bank.wave(Preview.shared.current ?? URL(fileURLWithPath: "/")) == nil ? 12 : 16)
             Text(Preview.format(preview.duration)).font(.system(size: 12, weight: .semibold).monospacedDigit())
                 .foregroundStyle(selected ? Color.white : .primary)
         }
@@ -135,6 +142,7 @@ struct TrackNameCell: View {
     let folder: String
     var selected = false
     @ObservedObject var preview = Preview.shared
+    @ObservedObject var bank = WaveformBank.shared
 
     var body: some View {
         let mine = preview.isCurrent(track.url)
@@ -158,6 +166,18 @@ struct TrackNameCell: View {
                 }
                 if mine {
                     PreviewProgress(selected: selected)
+                } else if let w = bank.wave(track.url) {
+                    // Click anywhere on the waveform to play from there.
+                    GeometryReader { g in
+                        WaveformView(wave: w, dim: 0.7)
+                            .contentShape(Rectangle())
+                            .onTapGesture { p in
+                                preview.toggle(track.url)
+                                preview.seek(p.x / max(1, g.size.width))
+                            }
+                    }
+                    .frame(height: 16)
+                    .help("Click to play from here. \(folder)")
                 } else {
                     Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 }

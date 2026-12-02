@@ -108,6 +108,7 @@ struct SettingsView: View {
                     Spacer()
                     Button(cleared ? "Forgotten" : "Forget saved BPMs") { BPMCache.shared.clear(); cleared = true; model.phase = .idle }
                         .disabled(cleared)
+                    Button("Forget waveforms") { WaveformStore.clear() }
                 }
             }
         }

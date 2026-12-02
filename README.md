@@ -32,7 +32,8 @@ Finder can't show bitrate, sample rate or bit depth as columns, so you can't sor
 
 - **Sortable columns:** track, folder, type, size, bitrate, sample rate, bit depth, BPM, key and where it goes. Click a header to sort.
 - **Quality check:** one click shows every lossy file under your bitrate threshold (320 kbps by default) and every file under 44.1 kHz, like 32 kHz MP3s or MP3s converted to WAV. Export the list as a CSV spreadsheet, a text list or an M3U playlist.
-- **Play any track** from the list, with a progress bar you can click. **Mini mode** (⌘⇧M) is a small floating player that steps through the list.
+- **Waveforms:** click **Analyze waveforms** (bottom left) and every track gets a colour waveform (blue bass, orange mids, white highs), so drops and breakdowns stand out. Click a waveform to play from that spot. Each track is analysed once and saved.
+- **Play any track** from the list; the waveform is the progress bar. **Mini mode** (⌘⇧M) is a small floating player that steps through the list.
 - **Refresh** (⌘R) picks up new, changed and removed files. **Delete** moves selected tracks to the Trash.
 
 ![Sorting by Camelot key](docs/screenshot-keys.png)

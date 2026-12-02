@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var confirmSort = false
     @State private var dropTargeted = false
     @State private var showLookup = false
+    @ObservedObject var bank = WaveformBank.shared
 
     @AppStorage(MiniMode.key) var mini = false
     @AppStorage(Key.findKeys) var findKeys = true
@@ -278,10 +279,34 @@ struct ContentView: View {
                     }
                 }
             }
+            waveformControl
             if let m = model.message {
                 Text(m).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if model.phase == .finished, model.message?.contains("Not enough") == false {
                     Button("Show in Finder", action: model.revealFolder).font(.caption)
+                }
+            }
+        }
+    }
+
+    /// Bottom-left: make waveform overviews (decodes whole tracks, so only when asked; each is saved).
+    @ViewBuilder
+    var waveformControl: some View {
+        if model.folder != nil, !model.tracks.isEmpty {
+            if let p = bank.progress {
+                HStack(spacing: 8) {
+                    ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                    Text("Waveforms \(p.done)/\(p.total)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Button("Stop") { bank.stop() }.controlSize(.small)
+                }
+            } else {
+                let missing = bank.missing(in: model.tracks.map(\.url)).count
+                if missing > 0 {
+                    Button { bank.analyze(model.tracks.map(\.url)) } label: {
+                        Label("Analyze waveforms (\(missing))", systemImage: "waveform.path")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .help("Draws each track's waveform in the list and the player. Reads every track in full, so it takes a while on big folders; each one is saved and only done once.")
                 }
             }
         }

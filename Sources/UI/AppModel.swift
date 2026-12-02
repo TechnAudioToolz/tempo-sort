@@ -77,6 +77,7 @@ final class AppModel: ObservableObject {
         }
         phase = tracks.isEmpty || tracks.contains(where: { $0.bpm == nil || (findKeys && $0.needsKey) }) ? .idle : .ready
         loadFileInfo()
+        WaveformBank.shared.loadSaved(tracks.map(\.url))
     }
 
     /// Bitrate and sample rate for every file, in the background (header reads only; a few ms each).
@@ -219,6 +220,7 @@ final class AppModel: ObservableObject {
                 .compactMap { $0 }.joined(separator: ", ") + "." + (tracks.contains { $0.bpm == nil && !$0.failed } ? " Click Find BPMs for the new ones." : "")
         if tracks.contains(where: { $0.bpm == nil && !$0.failed }) { phase = .idle }
         loadFileInfo()
+        WaveformBank.shared.loadSaved(tracks.map(\.url))
     }
 
     // MARK: Delete (to the Trash)
@@ -392,7 +394,7 @@ final class AppModel: ObservableObject {
                 switch result {
                 case .success(let op?):
                     ops.append(op)
-                    if m == .move { BPMCache.shared.moved(from: op.from, to: op.to); KeyCache.shared.moved(from: op.from, to: op.to) }
+                    if m == .move { BPMCache.shared.moved(from: op.from, to: op.to); KeyCache.shared.moved(from: op.from, to: op.to); WaveformBank.shared.moved(from: op.from, to: op.to) }
                     if let i = tracks.firstIndex(where: { $0.url == t.url }) {
                         if m == .move {
                             var moved = Track(url: op.to, size: t.size, bpm: t.bpm, origin: t.origin)

@@ -95,6 +95,12 @@ enum Snapshot {
             while model.busy { try? await Task.sleep(nanoseconds: 200_000_000) }
         }
         if a.contains("--undo") { model.undo() }
+        if a.contains("--waves") {                // test: analyze waveforms and log the time
+            let t0 = Date()
+            WaveformBank.shared.analyze(model.tracks.map(\.url))
+            while WaveformBank.shared.analyzing { try? await Task.sleep(nanoseconds: 100_000_000) }
+            AnalysisLog.shared.append("# TEST waves: \(model.tracks.count) tracks in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s")
+        }
         if a.contains("--play-first"), let t = model.tracks.first {     // test: play muted, jump to 40% (and select it)
             NotificationCenter.default.post(name: .init("ts.selectFirst"), object: t.url)
             Preview.shared.toggle(t.url)

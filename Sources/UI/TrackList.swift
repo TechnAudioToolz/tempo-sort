@@ -76,12 +76,12 @@ struct TrackList: View {
     var table: some View {
         Table(shown, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Track", value: \.name) { t in trackCell(t) }
-                .width(min: 200, ideal: 260)
+                .width(min: 200, ideal: 230)
             TableColumn("Folder", value: \.folderSort) { t in
                 Text(t.folderName).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     .help(relativeFolder(t))
             }
-            .width(min: 52, ideal: 72, max: 240)
+            .width(min: 52, ideal: 68, max: 240)
             TableColumn("Type", value: \.format) { t in typeCell(t) }
                 .width(min: 44, ideal: 52, max: 64)
             TableColumn("Size", value: \.size) { t in
@@ -103,7 +103,7 @@ struct TrackList: View {
             TableColumn("Key", value: \.keySort) { t in keyCell(t) }
                 .width(min: 46, ideal: 52, max: 80)
             TableColumn("Goes to") { t in destination(t) }
-                .width(min: 90, ideal: 110, max: 200)
+                .width(min: 86, ideal: 100, max: 200)
         }
         .contextMenu(forSelectionType: URL.self) { urls in
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(Array(urls)) }
